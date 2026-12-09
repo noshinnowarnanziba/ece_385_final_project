@@ -1,0 +1,12 @@
+# Vivado build output
+*.jou
+*.log
+*.str
+.Xil/
+*.cache/
+*.runs/
+*.hw/
+*.ip_user_files/
+*.sim/
+xsim.dir/
+build/
