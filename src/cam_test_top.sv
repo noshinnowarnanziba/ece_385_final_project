@@ -24,6 +24,8 @@
 //   SW7     : flip image upside down              (press BTN1)
 //   SW9 SW8 : target color  00 = red, 01 = green, 10 = blue, 11 = dark
 //   SW12    : hex displays show target numbers
+//   SW14 SW13 : AIM OFFSET (barrel is right of the camera): 00 = 24 px (default)
+//               01 = 12 px, 10 = 40 px, 11 = none.  SW11: offset to the other side
 //   SW10    : (normal mode) lock onto ANY red object, moving or not.
 //             Down (default) = only lock onto something that MOVES, then stay
 //             on it and ignore other red objects; lost after ~0.5 s missing
@@ -40,14 +42,17 @@
 //   all four up (+SW0) = everything moving at once
 //
 // TURRET (SW15 down = normal): tilt (turret_ctrl) + pan (pan_ctrl), auto-fire
-//   SERVO0 = tilt servo, SERVO1 = pusher servo, SERVO2 = flywheel MOSFET gates,
-//   SERVO3 = pan servo
+//   SERVO0 = tilt servo, SERVO1 = pan servo, SERVO2 = flywheel MOSFET gates,
+//   SERVO3 = unused; stepper pusher on JB9/JB10
 //
 // SCREEN
 //   top-left square = color being detected (black = DARK mode)
-//   crosshair = screen center (where the turret aims):
-//               cyan = normal, green = LOCKEd, red = FIrE
-//   green box      = target bounding box, red cross = target centroid
+//   reticle   = AIM POINT (where the barrel hits, right of centre), with a
+//               dashed aim line; flash + shockwave on FIRE, bar on RELOAD
+//               cyan = tracking, green = locked, orange = spinning up, red = fire
+//   bottom text = NO TARGET / TRACKING / LOCKED / FIRE / RELOADING / OUT OF RANGE
+//   left text   = SAFE / ARMED / TEST MODE;  red blinking frame = out of range
+//   corner brackets = target (yellow tracking, green locked, red out of range)
 //
 // HEX DISPLAYS  (SW5 = 0, SW12 = 0): status word from status_display
 //   SEArCH / dEtEct / trAcIng / LOCKEd / FIrE / rELOAd
@@ -67,7 +72,12 @@
 module cam_test_top #(
     // 0 = pan + tilt servos switched off (no signal) for pusher/flywheel tests;
     //     camera, detection, lock-on and firing all still work
-    parameter bit PANTILT_EN = 1
+    parameter bit PANTILT_EN = 1,
+    // optional features (each bitstream variant turns some of them off)
+    parameter bit EN_MULTI   = 1,   // second target box + shoot each target once
+    parameter bit EN_SHAPE   = 1,   // traced outline + CIRCLE/SQUARE/TRIANGLE label
+    parameter bit EN_HITMISS = 1,   // HIT / MISS after each shot
+    parameter bit EN_SEARCH  = 1    // slow search sweep when the target is lost
 ) (
     input  logic        Clk,              // 100 MHz
     input  logic        reset_rtl_0,      // BTN0, active high
@@ -221,6 +231,14 @@ module cam_test_top #(
     logic [7:0]  box_y0, box_y1, cy;
     logic [16:0] tgt_count;
     logic        result_toggle;
+    logic        tgt_tracking, found2, switch_tgt;
+    logic [8:0]  box2_x0, box2_x1;
+    logic [7:0]  box2_y0, box2_y1;
+    logic        trk_v, trk_acc;
+    logic [8:0]  trk_x;
+    logic [7:0]  trk_y;
+    logic [7:0]  src_y;                   // HDMI read position (camera row / column)
+    logic [8:0]  rot_v;
 
     color_classify classify_i (
         .rgb565(pix_raw), .target_sel(sw_s[9:8]), .loose(sw_s[3]), .hit(hit)
@@ -231,9 +249,22 @@ module cam_test_top #(
         .frame_start(frame_start), .pix_valid(pix_valid),
         .pix_x(pix_x), .pix_y(pix_y), .hit(hit),
         .acq_any(sw_s[10] & ~sw_s[15]),        // SW10: lock onto any red blob (old way)
+        .switch_tgt(switch_tgt),
         .found(found),
         .box_x0(box_x0), .box_x1(box_x1), .box_y0(box_y0), .box_y1(box_y1),
-        .cx(cx), .cy(cy), .count(tgt_count), .result_toggle(result_toggle)
+        .cx(cx), .cy(cy), .count(tgt_count), .tracking(tgt_tracking),
+        .found2(found2),
+        .box2_x0(box2_x0), .box2_x1(box2_x1), .box2_y0(box2_y0), .box2_y1(box2_y1),
+        .result_toggle(result_toggle),
+        .px_valid(trk_v), .px_acc(trk_acc), .px_x(trk_x), .px_y(trk_y)
+    );
+
+    // outline of the tracked target, for the screen
+    logic outline_on;
+    shape_outline #(.RUN(3)) outline_i (
+        .clk(Clk), .frame_start(frame_start),
+        .v(trk_v), .acc(trk_acc), .x(trk_x), .y(trk_y),
+        .clk25(clk_25), .rd_row(src_y), .rd_col(rot_v), .on(outline_on)
     );
 
     //--------------------------------------------------------------------------
@@ -247,14 +278,16 @@ module cam_test_top #(
     // frame_tick = the clock right after that flip, so turret_ctrl always
     // samples the brand-new, stable result.
     //--------------------------------------------------------------------------
-    logic       tog_d, frame_tick;
+    logic       tog_d, tick0, frame_tick;
     logic [2:0] status;
 
-    // registered: 1 clock after the flip, so turret_ctrl's pipelined tilt
-    // math (nt_q) has already seen the new cy
+    // frame_tick comes 2 clocks after the flip: clock 1 registers the aim
+    // positions below (pan_pos/tilt_pos/x_ok), clock 2 lets the controllers'
+    // pipelined math (nt_q) see them
     always_ff @(posedge Clk) begin
         tog_d      <= result_toggle;
-        frame_tick <= (result_toggle != tog_d);
+        tick0      <= (result_toggle != tog_d);
+        frame_tick <= tick0;
     end
 
     // CAMERA IS MOUNTED SIDEWAYS (the HDMI picture is rotated 90 deg to look
@@ -265,12 +298,147 @@ module cam_test_top #(
     //   x_ok: target also centred left/right - only fire when it is actually
     //         in front of the barrel (pan brings it there)
     localparam int SIDE_TOL = 35;           // px, same as turret_ctrl LOCK_TOL
-    logic [9:0] tilt_pos, pan_pos;
-    logic       x_ok;
-    assign tilt_pos = tilt_flip ? (10'd319 - {1'b0, cx}) : {1'b0, cx};
-    // default direction reversed after board test (target left -> panned right)
-    assign pan_pos  = pan_flip  ? {2'b0, cy} : (10'd239 - {2'b0, cy});
-    assign x_ok     = (cy > 8'd120 ? cy - 8'd120 : 8'd120 - cy) < SIDE_TOL;
+
+    // AIM OFFSET (parallax): the barrel sits ~10 cm to the RIGHT of the camera,
+    // so centring the target in the camera made every dart land ~10 cm right.
+    // Instead the turret now brings the target to an AIM POINT right of the
+    // image centre (camera row aim_cy = 120 - aim_off = right side of the
+    // rotated screen). ~25 px matches 10 cm at about 1-1.5 m.
+    //   normal mode SW14 SW13: 00 = 24 px  01 = 12 px  10 = 40 px  11 = 0 (off)
+    //   normal mode SW11     : put the aim point on the OTHER side (use this
+    //                          if the darts end up even further right)
+    logic [7:0] aim_off, aim_cy;
+    always_comb begin
+        case ({sw_s[14], sw_s[13]})
+            2'b00:   aim_off = 8'd24;
+            2'b01:   aim_off = 8'd12;
+            2'b10:   aim_off = 8'd40;
+            default: aim_off = 8'd0;
+        endcase
+        aim_cy = sw_s[11] ? 8'd120 + aim_off : 8'd120 - aim_off;
+    end
+
+    // cy shifted so the aim point lands where the controllers expect centre
+    // (120); clamped to 0..239. Registered (one stage) for timing.
+    logic signed [10:0] cy_sh;
+    logic [7:0]  cy_s;
+    logic [9:0]  tilt_pos, pan_pos;
+    logic        x_ok, tilt_far;
+    assign cy_sh = $signed({3'b0, cy}) - $signed({3'b0, aim_cy}) + 11'sd120;
+    assign cy_s  = (cy_sh < 0) ? 8'd0 : (cy_sh > 11'sd239) ? 8'd239 : cy_sh[7:0];
+    always_ff @(posedge Clk) begin
+        tilt_pos <= tilt_flip ? (10'd319 - {1'b0, cx}) : {1'b0, cx};
+        // default direction reversed after board test (target left -> panned right)
+        pan_pos  <= pan_flip  ? {2'b0, cy_s} : (10'd239 - {2'b0, cy_s});
+        x_ok     <= (cy > aim_cy ? cy - aim_cy : aim_cy - cy) < SIDE_TOL;
+        tilt_far <= (cx > 9'd160 ? cx - 9'd160 : 9'd160 - cx) >= SIDE_TOL;
+    end
+
+    // OUT OF RANGE: target seen, but the servo that should bring it to the
+    // aim point is already at its end stop and the target is still far off
+    logic pan_lim, tilt_lim, out_range;
+    always_ff @(posedge Clk)
+        out_range <= found && sw_s[1] && ((pan_lim && !x_ok) || (tilt_lim && tilt_far));
+
+    //--------------------------------------------------------------------------
+    // SEARCH: target missing for SEARCH_N camera frames (~1 s) while tracking
+    // is on -> pan sweeps slowly, tilt drifts between three heights.
+    //--------------------------------------------------------------------------
+    localparam int SEARCH_N = 15;
+    logic [7:0] lost_n = '0;
+    logic       searching, sweep_turn;
+    always_ff @(posedge Clk)
+        if (frame_tick) lost_n <= found ? 8'd0 : (lost_n == 8'hFF ? lost_n : lost_n + 1'b1);
+
+    //--------------------------------------------------------------------------
+    // SHOOT EACH TARGET ONCE
+    //   After the first shot (when RELOAD ends) the tracker is told to switch
+    //   to the second target, which then gets one shot. After that, or if
+    //   there was no second target, firing stops: ALL CLEAR on screen.
+    //   SW0 down (safe) resets the count, SW0 up again starts over.
+    //--------------------------------------------------------------------------
+    logic [2:0] st_d;
+    logic [1:0] shots = '0;
+    logic       all_done = 1'b0, switched = 1'b0;
+    always_ff @(posedge Clk) begin
+        st_d       <= status;
+        switch_tgt <= 1'b0;
+        if (!sw_s[0] || sw_s[15] || !EN_MULTI) begin      // safe / test mode / feature off
+            shots    <= '0;
+            all_done <= 1'b0;
+            switched <= 1'b0;
+        end else begin
+            if (status == 3'd4 && st_d != 3'd4 && shots != 2'd3)
+                shots <= shots + 1'b1;                      // a shot started
+            if (st_d == 3'd5 && status != 3'd5) begin      // reload finished
+                if (shots >= 2'd2 || !found2) all_done <= 1'b1;
+                else begin
+                    switch_tgt <= 1'b1;                     // next target
+                    switched   <= 1'b1;
+                end
+            end
+        end
+    end
+    assign searching = EN_SEARCH && sw_s[1] && !sw_s[15] && !all_done && (lost_n >= SEARCH_N);
+
+    //--------------------------------------------------------------------------
+    // HIT / MISS: after a shot starts, watch the target for 3 s. If it
+    // disappears or shrinks to under half its size (knocked over / moved
+    // away) -> HIT, otherwise MISS. The answer stays on screen for 2 s.
+    //--------------------------------------------------------------------------
+    logic        hm_act = 1'b0;
+    logic [5:0]  hm_fr  = '0, hm_show = '0;
+    logic [16:0] hm_ref = '0;
+    logic        hm_hit = 1'b0;
+    always_ff @(posedge Clk) begin
+        if (status == 3'd4 && st_d != 3'd4) begin
+            hm_act <= 1'b1;
+            hm_fr  <= '0;
+            hm_ref <= tgt_count;
+        end else if (frame_tick) begin
+            if (hm_show != 0) hm_show <= hm_show - 1'b1;
+            if (hm_act) begin
+                hm_fr <= hm_fr + 1'b1;
+                if (hm_fr >= 6'd6 && (!found || {tgt_count, 1'b0} < {1'b0, hm_ref})) begin
+                    hm_act <= 1'b0;  hm_hit <= 1'b1;  hm_show <= 6'd30;
+                end else if (hm_fr == 6'd45) begin
+                    hm_act <= 1'b0;  hm_hit <= 1'b0;  hm_show <= 6'd30;
+                end
+            end
+        end
+    end
+
+    //--------------------------------------------------------------------------
+    // SHAPE: how much of its box the tracked target fills.
+    //   square ~100 %, circle ~79 %, triangle ~50 %.
+    //   (the run filter drops the first RUN-1 pixels of each run: added back)
+    //   shape: 0 = unknown, 1 = circle, 2 = square, 3 = triangle
+    //--------------------------------------------------------------------------
+    logic [8:0]  sh_w;
+    logic [7:0]  sh_h;
+    logic [16:0] sh_area;
+    logic [17:0] sh_adj;
+    logic [23:0] sh_a64;
+    logic [23:0] sh_k55, sh_k42, sh_k40, sh_k23;
+    logic [1:0]  shape = '0;
+    logic        sh_ok;
+    always_ff @(posedge Clk) begin                  // values hold for a whole frame
+        sh_w    <= box_x1 - box_x0 + 1'b1;
+        sh_h    <= box_y1 - box_y0 + 1'b1;
+        sh_area <= sh_w * sh_h;
+        sh_adj  <= {1'b0, tgt_count} + {9'b0, sh_h, 1'b0};
+        sh_a64  <= {sh_adj, 6'b0};
+        sh_k55  <= sh_area * 6'd55;
+        sh_k42  <= sh_area * 6'd42;
+        sh_k40  <= sh_area * 6'd40;
+        sh_k23  <= sh_area * 6'd23;
+        sh_ok   <= found && tgt_tracking && (sh_area >= 17'd300);
+        if (!sh_ok)                 shape <= 2'd0;
+        else if (sh_a64 >= sh_k55)  shape <= 2'd2;   // >= 86 %: square
+        else if (sh_a64 >= sh_k42)  shape <= 2'd1;   // 66..86 %: circle
+        else if (sh_a64 >= sh_k23 && sh_a64 < sh_k40) shape <= 2'd3;   // 36..62 %: triangle
+        else                        shape <= 2'd0;
+    end
 
     // TEST MODE (SW15): manual patterns instead of the camera-driven turret
     logic test_mode;
@@ -319,7 +487,8 @@ module cam_test_top #(
         .clk(Clk), .track_en(sw_s[1]),
         .frame_tick(frame_tick),
         .obj_valid(found), .obj_x(pan_pos),
-        .pan_pwm(c_pan)
+        .pan_pwm(c_pan), .at_lim(pan_lim),
+        .search(searching), .sweep_turn(sweep_turn)
     );
 
     assign servo_tilt = !PANTILT_EN ? 1'b0 : test_mode ? t_tilt : c_tilt;
@@ -377,11 +546,12 @@ module cam_test_top #(
         .MOVE_TH(8),
         .TILT_DIR(1'b0)                   // direction now set live with BTN2
     ) u_ctrl (
-        .clk(Clk), .arm(sw_s[0] & ~test_mode), .track_en(sw_s[1]),
+        .clk(Clk), .arm(sw_s[0] & ~test_mode & ~all_done), .track_en(sw_s[1]),
         .frame_tick(frame_tick),
         .obj_valid(found), .obj_y(tilt_pos), .x_ok(x_ok),
         .tilt_pwm(c_tilt), .push_pwm(c_push), .push_on(c_push_on), .fly_on(c_fly),
-        .status(status)
+        .status(status), .tilt_lim(tilt_lim),
+        .search(searching), .sweep_turn(sweep_turn)
     );
 
     // store the raw hit as a 13th bit so the screen can show the mask
@@ -398,20 +568,38 @@ module cam_test_top #(
     // whole set when we see the flip, so the box never mixes two frames.
     //--------------------------------------------------------------------------
     (* ASYNC_REG = "TRUE" *) logic [2:0] tog_s;
-    logic        d_found;
-    logic [8:0]  d_x0, d_x1, d_cx;
-    logic [7:0]  d_y0, d_y1, d_cy;
+    logic        d_found, d_track, d_found2;
+    logic [8:0]  d_x0, d_x1, d_cx, d2_x0, d2_x1;
+    logic [7:0]  d_y0, d_y1, d_cy, d2_y0, d2_y1;
+    logic [1:0]  d_shape;
 
     always_ff @(posedge clk_25) begin
         tog_s <= {tog_s[1:0], result_toggle};
         if (rst_25) begin
-            d_found <= 1'b0;
+            d_found  <= 1'b0;
+            d_found2 <= 1'b0;
+            d_track  <= 1'b0;
         end else if (tog_s[2] != tog_s[1]) begin
             d_found <= found;
+            d_track <= tgt_tracking;
             d_x0 <= box_x0;  d_x1 <= box_x1;
             d_y0 <= box_y0;  d_y1 <= box_y1;
             d_cx <= cx;      d_cy <= cy;
+            d_found2 <= found2;
+            d2_x0 <= box2_x0;  d2_x1 <= box2_x1;
+            d2_y0 <= box2_y0;  d2_y1 <= box2_y1;
+            d_shape <= shape;      // from the frame before: good enough for a label
         end
+    end
+
+    // slow 100 MHz flags -> 25 MHz
+    logic [1:0] done25, srch25, shot25, hmshow25, hmhit25;
+    always_ff @(posedge clk_25) begin
+        done25   <= {done25[0],   all_done};
+        srch25   <= {srch25[0],   searching};
+        shot25   <= {shot25[0],   switched};       // second box = the one already shot
+        hmshow25 <= {hmshow25[0], (hm_show != 0)};
+        hmhit25  <= {hmhit25[0],  hm_hit};
     end
 
     //--------------------------------------------------------------------------
@@ -424,7 +612,9 @@ module cam_test_top #(
     logic [7:0] red, green, blue;
     logic [2:0] sw25_mask;
     logic [1:0] sw25_sel1, sw25_sel;     // target color, for the on-screen swatch
-    logic [2:0] lock25, fire25;          // turret state, for the crosshair color
+    logic [2:0] st25a, st25;             // turret status (0 none .. 5 reload)
+    logic [1:0] arm25, test25, oor25;    // SW0, SW15, out-of-range
+    logic [3:0] aim25a, aim25;           // {SW1, SW14, SW13, SW11}: tracking on, aim offset
 
     video_timing timing_i (
         .clk(clk_25), .reset(rst_25),
@@ -443,8 +633,6 @@ module cam_test_top #(
     logic [9:0]  kx;
     logic [20:0] u_m, v_m;
     logic [7:0]  rot_u;                   // 0..239
-    logic [8:0]  rot_v;                   // 0..319
-    logic [7:0]  src_y;
     assign in_img = (draw_x >= IMG_X0) && (draw_x < IMG_X1);
     assign kx     = draw_x - IMG_X0;
     assign u_m    = kx * 11'd1366;
@@ -464,8 +652,14 @@ module cam_test_top #(
         sw25_mask <= {sw25_mask[1:0], sw[2]};
         sw25_sel1 <= sw[9:8];
         sw25_sel  <= sw25_sel1;
-        lock25    <= {lock25[1:0], (status == 3'd3)};
-        fire25    <= {fire25[1:0], (status == 3'd4)};
+        // slow-changing 100 MHz signals -> 25 MHz (2 flops; a one-pixel
+        // glitch while a multi-bit value changes is invisible)
+        st25a     <= status;      st25 <= st25a;
+        arm25     <= {arm25[0],  sw[0]};
+        test25    <= {test25[0], sw[15]};
+        oor25     <= {oor25[0],  out_range};
+        aim25a    <= {sw[1], sw[14], sw[13], sw[11]};
+        aim25     <= aim25a;
     end
 
     // 24x24 swatch in the top-left corner showing the color being hunted,
@@ -498,43 +692,236 @@ module cam_test_top #(
     assign ccx = IMG_X0 + {2'b0, rcy} + {3'b0, rcy[7:1]};
     assign ccy = {1'b0, d_cx} + {2'b0, d_cx[8:1]};
 
-    logic in_box, on_box, on_centroid, crosshair;
+    // target: corner brackets (2 px thick, 10 px arms) + small centre dot
+    logic in_box, on_box, on_bracket, on_centroid;
     assign in_box = (x_d >= bx0) && (x_d <= bx1) && (y_d >= by0) && (y_d <= by1);
-    // 2-pixel thick outline
     assign on_box = in_box && ((x_d <= bx0 + 1) || (x_d + 1 >= bx1) ||
                                (y_d <= by0 + 1) || (y_d + 1 >= by1));
-    // small cross at the centroid, arms 8 px long
-    assign on_centroid = ((y_d == ccy || y_d == ccy + 1) && (x_d + 8 >= ccx) && (x_d <= ccx + 9)) ||
-                         ((x_d == ccx || x_d == ccx + 1) && (y_d + 8 >= ccy) && (y_d <= ccy + 9));
-    // fixed aim crosshair at screen center, with a gap in the middle
-    assign crosshair = (((y_d == 10'd239) || (y_d == 10'd240)) &&
-                        (x_d >= 10'd300) && (x_d <= 10'd340) && !(x_d >= 10'd316 && x_d <= 10'd323)) ||
-                       (((x_d == 10'd319) || (x_d == 10'd320)) &&
-                        (y_d >= 10'd220) && (y_d <= 10'd260) && !(y_d >= 10'd236 && y_d <= 10'd243));
+    assign on_bracket  = on_box && ((x_d <= bx0 + 9) || (x_d + 9 >= bx1)) &&
+                                   ((y_d <= by0 + 9) || (y_d + 9 >= by1));
+    assign on_centroid = (x_d + 1 >= ccx) && (x_d <= ccx + 2) && (y_d + 1 >= ccy) && (y_d <= ccy + 2);
+
+    // SECOND target: corner brackets (light blue = next, grey = already shot)
+    logic [7:0] ry20, ry21;
+    assign ry20 = 8'd239 - d2_y1;
+    assign ry21 = 8'd239 - d2_y0;
+    logic [9:0] b2x0, b2x1, b2y0, b2y1;
+    assign b2x0 = IMG_X0 + {2'b0, ry20} + {3'b0, ry20[7:1]};
+    assign b2x1 = IMG_X0 + {2'b0, ry21} + {3'b0, ry21[7:1]} + 10'd1;
+    assign b2y0 = {1'b0, d2_x0} + {2'b0, d2_x0[8:1]};
+    assign b2y1 = {1'b0, d2_x1} + {2'b0, d2_x1[8:1]} + 10'd1;
+    logic in_box2, on_box2, on_bracket2;
+    assign in_box2 = (x_d >= b2x0) && (x_d <= b2x1) && (y_d >= b2y0) && (y_d <= b2y1);
+    assign on_box2 = in_box2 && ((x_d <= b2x0 + 1) || (x_d + 1 >= b2x1) ||
+                                 (y_d <= b2y0 + 1) || (y_d + 1 >= b2y1));
+    assign on_bracket2 = on_box2 && ((x_d <= b2x0 + 9) || (x_d + 9 >= b2x1)) &&
+                                     ((y_d <= b2y0 + 9) || (y_d + 9 >= b2y1));
+
+    // tracked target: its real OUTLINE (from shape_outline) instead of a box
+    logic on_outline;
+    assign on_outline = EN_SHAPE && outline_on && img_d && d_found && d_track;
+
+    //--------------------------------------------------------------------------
+    // AIM POINT = where the barrel actually hits (not the screen centre).
+    // Same aim offset as the 100 MHz side: camera row a_cy -> screen X.
+    // Tilt aims at camera column 160 -> screen Y = 240.
+    //--------------------------------------------------------------------------
+    localparam logic [9:0] AYP = 10'd240;
+    logic [7:0] a_off, a_cy, a_r;
+    logic [9:0] axp;
+    always_comb begin
+        case (aim25[2:1])
+            2'b00:   a_off = 8'd24;
+            2'b01:   a_off = 8'd12;
+            2'b10:   a_off = 8'd40;
+            default: a_off = 8'd0;
+        endcase
+        a_cy = aim25[0] ? 8'd120 + a_off : 8'd120 - a_off;
+    end
+    assign a_r = 8'd239 - a_cy;
+    assign axp = IMG_X0 + {2'b0, a_r} + {3'b0, a_r[7:1]};
+
+    // per-video-frame (60 Hz) animation state
+    logic        new_frame;
+    logic [7:0]  fcnt     = '0;           // free-running frame count (blinking)
+    logic [2:0]  st_prev  = '0;
+    logic [6:0]  fire_r   = '0;           // shockwave radius
+    logic [3:0]  fire_age = 4'hF;         // frames since FIRE started
+    logic        fire_on  = 1'b0;
+    logic [7:0]  rl       = '0;           // frames since RELOAD started (3 s = 180)
+    logic [15:0] r2a = '0, r2b = '0;      // shockwave ring: r^2 .. (r+3)^2
+    assign new_frame = (x_d == 10'd0) && (y_d == 10'd480);
+    always_ff @(posedge clk_25) begin
+        if (new_frame) begin
+            fcnt    <= fcnt + 1'b1;
+            st_prev <= st25;
+            if (st25 == 3'd4 && st_prev != 3'd4) begin      // FIRE just started
+                fire_r   <= 7'd16;
+                fire_age <= 4'd0;
+                fire_on  <= 1'b1;
+            end else begin
+                if (fire_age != 4'hF) fire_age <= fire_age + 1'b1;
+                if (fire_r >= 7'd112) fire_on <= 1'b0;
+                else                  fire_r  <= fire_r + 7'd4;
+            end
+            if (st25 == 3'd5) begin
+                if (rl != 8'd180) rl <= rl + 1'b1;
+            end else
+                rl <= '0;
+            r2a <= 16'(fire_r) * 16'(fire_r);
+            r2b <= (16'(fire_r) + 16'd3) * (16'(fire_r) + 16'd3);
+        end
+    end
+
+    // distance from the aim point
+    logic [9:0]  dxa, dya, bar_x;
+    logic        near;
+    logic [15:0] d2;
+    assign dxa  = (x_d > axp) ? x_d - axp : axp - x_d;
+    assign dya  = (y_d > AYP) ? y_d - AYP : AYP - y_d;
+    assign near = (dxa < 10'd128) && (dya < 10'd128);
+    assign d2   = 16'(dxa[6:0]) * 16'(dxa[6:0]) + 16'(dya[6:0]) * 16'(dya[6:0]);
+
+    logic ret_ring, ret_ticks, ret_dot, aim_line, fire_ring, flash, in_bar, bar_fill, oor_frame;
+    assign ret_ring  = near && (d2 >= 16'd169) && (d2 < 16'd225);              // r 13..15
+    assign ret_ticks = ((dxa == 10'd0) && (((dya >= 10'd5)  && (dya <= 10'd9)) ||
+                                           ((dya >= 10'd18) && (dya <= 10'd26)))) ||
+                       ((dya == 10'd0) && (((dxa >= 10'd5)  && (dxa <= 10'd9)) ||
+                                           ((dxa >= 10'd18) && (dxa <= 10'd26))));
+    assign ret_dot   = near && (d2 <= 16'd2);
+    // dashed horizontal line through the aim point, across the image
+    assign aim_line  = img_d && (y_d == AYP) && (dxa > 10'd30) && x_d[3];
+    // FIRE: white muzzle flash, then an expanding shockwave ring
+    assign fire_ring = fire_on && near && (d2 >= r2a) && (d2 < r2b);
+    assign flash     = fire_on && (fire_age < 4'd4) && near && (d2 < 16'd100);
+    // RELOAD: progress bar under the reticle (fills over the 3 s)
+    assign bar_x     = x_d + 10'd30 - axp;
+    assign in_bar    = (st25 == 3'd5) && (y_d >= AYP + 10'd22) && (y_d < AYP + 10'd26) &&
+                       (x_d + 10'd30 >= axp) && (x_d < axp + 10'd30);
+    assign bar_fill  = ({1'b0, bar_x} + {bar_x, 1'b0}) < {3'b0, rl};       // bar_x*3 < frames
+    // OUT OF RANGE: blinking red frame around the image
+    assign oor_frame = oor25[1] && img_d && fcnt[3] &&
+                       ((x_d < IMG_X0 + 10'd4) || (x_d + 10'd4 >= IMG_X1) ||
+                        (y_d < 10'd4) || (y_d >= 10'd476));
+
+    logic [11:0] ret_col, br_col;
+    always_comb begin
+        if      (st25 == 3'd4)               ret_col = 12'hF00;                       // fire
+        else if (st25 == 3'd3 && arm25[1])   ret_col = fcnt[2] ? 12'hF80 : 12'hFF0;   // spinning up
+        else if (st25 == 3'd3)               ret_col = 12'h0F0;                       // locked (safe)
+        else if (st25 == 3'd5)               ret_col = 12'hF80;                       // reload
+        else                                 ret_col = 12'h0FF;                       // tracking
+        br_col = oor25[1] ? 12'hF00 : (st25 == 3'd3 || st25 == 3'd4) ? 12'h0F0 : 12'hFF0;
+    end
+
+    //--------------------------------------------------------------------------
+    // TEXT: status line at the bottom, ARMED / SAFE / TEST MODE on the left
+    //--------------------------------------------------------------------------
+    localparam logic [4:0] C_SP = 5'd0,  C_A = 5'd1,  C_C = 5'd2,  C_D = 5'd3,
+                           C_E  = 5'd4,  C_F = 5'd5,  C_G = 5'd6,  C_H = 5'd7,
+                           C_I  = 5'd8,  C_K = 5'd9,  C_L = 5'd10, C_N = 5'd11,
+                           C_O  = 5'd12, C_R = 5'd13, C_S = 5'd14, C_T = 5'd15,
+                           C_U  = 5'd16, C_M = 5'd17, C_P = 5'd18, C_Q = 5'd19;   // same as hud_text
+    localparam logic [59:0]
+        T_NOTGT  = {C_N,C_O,C_SP,C_T,C_A,C_R,C_G,C_E,C_T,C_SP,C_SP,C_SP},   // 9
+        T_TRACK  = {C_T,C_R,C_A,C_C,C_K,C_I,C_N,C_G,C_SP,C_SP,C_SP,C_SP},   // 8
+        T_TRKOFF = {C_T,C_R,C_A,C_C,C_K,C_I,C_N,C_G,C_SP,C_O,C_F,C_F},      // 12
+        T_LOCK   = {C_L,C_O,C_C,C_K,C_E,C_D,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP}, // 6
+        T_FIRE   = {C_F,C_I,C_R,C_E,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP}, // 4
+        T_RELOAD = {C_R,C_E,C_L,C_O,C_A,C_D,C_I,C_N,C_G,C_SP,C_SP,C_SP},    // 9
+        T_OOR    = {C_O,C_U,C_T,C_SP,C_O,C_F,C_SP,C_R,C_A,C_N,C_G,C_E},     // 12
+        T_ARMED  = {C_A,C_R,C_M,C_E,C_D,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP}, // 5
+        T_SAFE   = {C_S,C_A,C_F,C_E,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP}, // 4
+        T_TEST   = {C_T,C_E,C_S,C_T,C_SP,C_M,C_O,C_D,C_E,C_SP,C_SP,C_SP},   // 9
+        T_SEARCH = {C_S,C_E,C_A,C_R,C_C,C_H,C_I,C_N,C_G,C_SP,C_SP,C_SP},   // 9
+        T_CLEAR  = {C_A,C_L,C_L,C_SP,C_C,C_L,C_E,C_A,C_R,C_SP,C_SP,C_SP},  // 9
+        T_CIRCLE = {C_C,C_I,C_R,C_C,C_L,C_E,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP}, // 6
+        T_SQUARE = {C_S,C_Q,C_U,C_A,C_R,C_E,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP}, // 6
+        T_TRI    = {C_T,C_R,C_I,C_A,C_N,C_G,C_L,C_E,C_SP,C_SP,C_SP,C_SP},  // 8
+        T_HIT    = {C_H,C_I,C_T,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP}, // 3
+        T_MISS   = {C_M,C_I,C_S,C_S,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP,C_SP}; // 4
+
+    logic [59:0] b_str, l_str;
+    logic [3:0]  b_len, l_len;
+    logic [11:0] b_col, l_col;
+    always_comb begin
+        if (st25 == 3'd4)        begin b_str = T_FIRE;   b_len = 4'd4;  b_col = 12'hF00; end
+        else if (st25 == 3'd5)   begin b_str = T_RELOAD; b_len = 4'd9;  b_col = 12'hF80; end
+        else if (done25[1] && arm25[1]) begin b_str = T_CLEAR; b_len = 4'd9; b_col = 12'h0F0; end
+        else if (oor25[1])       begin b_str = T_OOR;    b_len = 4'd12; b_col = fcnt[3] ? 12'hF00 : 12'h800; end
+        else if (!aim25[3])      begin b_str = T_TRKOFF; b_len = 4'd12; b_col = 12'h888; end
+        else if (srch25[1])      begin b_str = T_SEARCH; b_len = 4'd9;  b_col = fcnt[4] ? 12'h0FF : 12'h088; end
+        else if (st25 == 3'd3)   begin b_str = T_LOCK;   b_len = 4'd6;  b_col = 12'h0F0; end
+        else if (st25 != 3'd0)   begin b_str = T_TRACK;  b_len = 4'd8;  b_col = 12'h0FF; end
+        else                     begin b_str = T_NOTGT;  b_len = 4'd9;  b_col = 12'h888; end
+
+        if (test25[1])           begin l_str = T_TEST;   l_len = 4'd9;  l_col = 12'hFF0; end
+        else if (arm25[1])       begin l_str = T_ARMED;  l_len = 4'd5;  l_col = 12'hF00; end
+        else                     begin l_str = T_SAFE;   l_len = 4'd4;  l_col = 12'h0F0; end
+    end
+
+    // bottom line centred on x = 320, on a black strip with a colored top edge
+    logic [9:0] b_x0, b_w;
+    logic       b_txt, l_txt, b_bg, b_edge;
+    assign b_w    = {2'b0, b_len, 3'b000} + {3'b0, b_len, 2'b00};          // len*12
+    assign b_x0   = 10'd320 - {3'b0, b_len, 2'b00} - {4'b0, b_len, 1'b0};  // 320 - len*6
+    assign b_bg   = (y_d >= 10'd444) && (y_d < 10'd472) && (x_d + 10'd10 >= b_x0) && (x_d < b_x0 + b_w + 10'd8);
+    assign b_edge = b_bg && (y_d == 10'd444);
+
+    hud_text txt_bottom (.x(x_d), .y(y_d), .x0(b_x0),  .y0(10'd451), .str(b_str), .len(b_len), .on(b_txt));
+    hud_text txt_left   (.x(x_d), .y(y_d), .x0(10'd8), .y0(10'd42),  .str(l_str), .len(l_len), .on(l_txt));
+
+    // shape name just above the target (below it if the target is at the top)
+    logic [59:0] s_str;
+    logic [3:0]  s_len;
+    logic [9:0]  s_y0;
+    logic        s_txt;
+    always_comb begin
+        case (d_shape)
+            2'd1:    begin s_str = T_CIRCLE; s_len = 4'd6; end
+            2'd2:    begin s_str = T_SQUARE; s_len = 4'd6; end
+            2'd3:    begin s_str = T_TRI;    s_len = 4'd8; end
+            default: begin s_str = T_CIRCLE; s_len = 4'd0; end
+        endcase
+        if (!(EN_SHAPE && d_found && d_track)) s_len = 4'd0;
+    end
+    assign s_y0 = (by0 >= 10'd22) ? by0 - 10'd20 : by1 + 10'd6;
+    hud_text txt_shape (.x(x_d), .y(y_d), .x0(bx0), .y0(s_y0), .str(s_str), .len(s_len), .on(s_txt));
+
+    // HIT / MISS above the reticle for 2 s after each shot
+    logic [3:0] h_len;
+    logic [9:0] h_x0;
+    logic       h_txt;
+    assign h_len = (!EN_HITMISS || !hmshow25[1]) ? 4'd0 : hmhit25[1] ? 4'd3 : 4'd4;
+    assign h_x0  = axp - {3'b0, h_len, 2'b00} - {4'b0, h_len, 1'b0};      // centred on the aim point
+    hud_text txt_hm (.x(x_d), .y(y_d), .x0(h_x0), .y0(AYP - 10'd52),
+                     .str(hmhit25[1] ? T_HIT : T_MISS), .len(h_len), .on(h_txt));
 
     // HUD / background color in RGB444 (hud_on = 0 -> show the camera pixel)
     logic [11:0] hud;
     logic        hud_on;
     always_comb begin
         hud_on = 1'b1;
-        if (!de_d)
-            hud = 12'h000;
-        else if (swatch_border)
-            hud = 12'hFFF;                          // white frame around swatch
-        else if (in_swatch)
-            hud = swatch_color;                     // what we're looking for
-        else if (d_found && on_centroid)
-            hud = 12'hF00;                          // red: centroid
-        else if (d_found && on_box)
-            hud = 12'h0F0;                          // green: bounding box
-        else if (crosshair)
-            hud = fire25[2] ? 12'hF00 :             // red: firing
-                  lock25[2] ? 12'h0F0 :             // green: locked
-                              12'h0FF;              // cyan: normal
-        else if (!img_d)
-            hud = 12'h000;                          // black bars beside the rotated image
-        else if (sw25_mask[2] && fb_rdata[16])
-            hud = 12'hF0F;                          // magenta: mask
+        if (!de_d)                          hud = 12'h000;
+        else if (b_txt || b_edge)           hud = b_col;            // status text
+        else if (b_bg)                      hud = 12'h000;
+        else if (l_txt)                     hud = l_col;            // ARMED / SAFE
+        else if (h_txt)                     hud = hmhit25[1] ? 12'h0F0 : 12'hF00;   // HIT / MISS
+        else if (s_txt)                     hud = 12'hFFF;          // shape name
+        else if (swatch_border)             hud = 12'hFFF;          // white frame around swatch
+        else if (in_swatch)                 hud = swatch_color;     // what we're looking for
+        else if (flash)                     hud = 12'hFFD;          // muzzle flash
+        else if (fire_ring)                 hud = 12'hF60;          // shockwave
+        else if (ret_ring || ret_ticks || ret_dot) hud = ret_col;   // aim reticle
+        else if (in_bar)                    hud = bar_fill ? 12'hF80 : 12'h333;   // reload bar
+        else if (d_found && on_centroid)    hud = 12'hFFF;          // target centre
+        else if (on_outline)                hud = br_col;           // tracked target: outline
+        else if (d_found && (!d_track || !EN_SHAPE) && on_bracket) hud = br_col;   // brackets
+        else if (EN_MULTI && d_found2 && on_bracket2) hud = shot25[1] ? 12'h777 : 12'h0CF;  // second target
+        else if (oor_frame)                 hud = 12'hF00;          // out of range
+        else if (aim_line)                  hud = 12'h0AA;          // aim line
+        else if (!img_d)                    hud = 12'h000;          // black bars beside the image
+        else if (sw25_mask[2] && fb_rdata[16]) hud = 12'hF0F;      // magenta: mask
         else begin
             hud    = 12'h000;
             hud_on = 1'b0;

@@ -12,7 +12,15 @@ There is no soft processor: everything runs in SystemVerilog logic.
 - **Moving-target lock-on:** red objects that sit still are ignored. The tracker acquires something that moves, then follows only a window around it, so other red objects can't pull it away.
 - **Aiming:** proportional pan and tilt servo control, once per frame.
 - **Auto-fire:** after locking on, the flywheels spin up and the stepper pushes one dart (180°, one direction). Then the turret reloads.
+- **HUD:** aim reticle, status text (NO TARGET, TRACKING, LOCKED, FIRE, RELOADING, OUT OF RANGE, SAFE/ARMED), fire animation and reload bar.
+- **Aim offset:** the barrel sits beside the camera, so the turret aims a set number of pixels off centre (adjustable with switches).
+- **Two targets:** boxes a second object and shoots each one once, then shows ALL CLEAR.
+- **Shape outline:** traces the target's edge and guesses CIRCLE, SQUARE or TRIANGLE from how much of its box it fills.
+- **HIT/MISS:** after a shot, reports HIT if the target disappears or shrinks to under half its size within 3 s.
+- **Search:** after about 1 s without a target, pan sweeps slowly and tilt steps through three heights.
 - **Test mode:** each motor can be exercised on its own.
+
+The four extra features can be switched off at build time with the top-level parameters `EN_MULTI`, `EN_SHAPE`, `EN_HITMISS` and `EN_SEARCH`.
 
 ## Repository layout
 | Path | Contents |
@@ -21,14 +29,27 @@ There is no soft processor: everything runs in SystemVerilog logic.
 | `src/hdmi_tx/` | HDMI transmitter (RealDigital) |
 | `constraints/` | Pin and clock constraints for the Urbana board |
 | `sim/` | Testbenches: tracker lock-on (`tb_tracker_lock`), stepper (`tb_stepper`) |
-| `bitstream/` | Prebuilt bitstream of this exact code |
+| `bitstream/` | Prebuilt bitstreams; see `bitstream/HOW_TO_USE.md` |
 | `build.tcl` | Batch build script |
+| `build_variant.tcl`, `run_variants.sh` | Build the feature variants |
 
 ## Build
 ```
 vivado -mode batch -source build.tcl
 ```
-The bitstream is written to `build/cam_test_top.bit`. You can also program the prebuilt `bitstream/cam_test_top.bit` directly.
+The bitstream is written to `build/cam_test_top.bit`. It is the same design as the prebuilt `bitstream/1_all_features.bit`.
+
+To build a variant with only some of the extra features (each flag 0 or 1):
+```
+vivado -mode batch -source build_variant.tcl -tclargs <name> <MULTI> <SHAPE> <HITMISS> <SEARCH>
+```
+
+Prebuilt bitstreams in `bitstream/`:
+| File | Contents |
+|---|---|
+| `0_fallback_known_good.bit` | Version tested on the board on Dec 11, before the HUD and the extra features |
+| `1_all_features.bit` | This source, all features on |
+| `2_two_targets.bit`, `3_shape_outline.bit`, `4_hit_miss.bit`, `5_search.bit` | One extra feature each |
 
 ## Module overview
 | Module | Role |
@@ -45,6 +66,8 @@ The bitstream is written to `build/cam_test_top.bit`. You can also program the p
 | `stepper_pusher` | 28BYJ-48 stepper driver (2-wire, speed ramp) |
 | `turret_test` | Manual test patterns for each motor |
 | `video_timing`, `clk_gen`, `hex_driver`, `status_display` | Video timing, clocks, displays |
+| `hud_text` | 5x7 font text for the HUD |
+| `shape_outline` | Per-row and per-column edge memory for the target outline |
 | `debounce` | Push-button debouncing (one press = one action) |
 
 ## Wiring
@@ -80,7 +103,9 @@ Give the flywheel motors their own thick wires straight to the supply terminals 
 - SW7: flip the image upside down.
 - SW9 SW8: target color (00 red, 01 green, 10 blue, 11 dark). These switches also set the pusher stroke, and 00 gives 180°.
 - SW10: lock onto any target-colored object, moving or not.
+- SW11: put the aim offset on the other side.
 - SW12: target numbers on the hex displays.
+- SW14 SW13: aim offset (00 = 24 px, 01 = 12 px, 10 = 40 px, 11 = none).
 
 **Test mode (SW15 up):**
 - SW10: tilt sweep.

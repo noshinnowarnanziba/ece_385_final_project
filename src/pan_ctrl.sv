@@ -18,19 +18,24 @@ module pan_ctrl #(
     parameter int GAIN    = 30,        // pan speed
     parameter int PAN_MIN = 110_000,   // 1100 us
     parameter int PAN_MID = 150_000,   // 1500 us
-    parameter int PAN_MAX = 190_000    // 1900 us
+    parameter int PAN_MAX = 190_000,   // 1900 us
+    parameter int SRCH_STEP = 150      // search sweep: 1.5 us per 20 ms -> ~10 s per side
 )(
     input  logic       clk,            // 100 MHz
     input  logic       track_en,       // allow pan to move
     input  logic       frame_tick,     // 1-cycle pulse per frame
     input  logic       obj_valid,      // detector sees the target
     input  logic [9:0] obj_x,          // target position on the pan axis
-    output logic       pan_pwm
+    output logic       pan_pwm,
+    output logic       at_lim,         // pan is stuck at PAN_MIN or PAN_MAX
+    input  logic       search,         // target lost: sweep slowly left/right
+    output logic       sweep_turn      // pulse when the sweep reverses
 );
     localparam int PERIOD = 2_000_000; // 20 ms
 
     logic [20:0] cnt   = '0;
     logic [17:0] pan_w = PAN_MID;
+    logic        pdir  = 1'b1;          // search sweep direction (1 = up)
 
     logic signed [11:0] err;
     logic        [11:0] aerr;
@@ -51,6 +56,20 @@ module pan_ctrl #(
             else                     pan_w <= nt_q[17:0];
         end
 
+        // SEARCH: one small step every 20 ms servo frame, bouncing between
+        // the limits (target lost, so the tracking update above is idle)
+        sweep_turn <= 1'b0;
+        if (search && cnt == PERIOD - 1) begin
+            if (pdir) begin
+                if (pan_w + SRCH_STEP >= PAN_MAX) begin pan_w <= PAN_MAX; pdir <= 1'b0; sweep_turn <= 1'b1; end
+                else                               pan_w <= pan_w + SRCH_STEP;
+            end else begin
+                if (pan_w <= PAN_MIN + SRCH_STEP) begin pan_w <= PAN_MIN; pdir <= 1'b1; sweep_turn <= 1'b1; end
+                else                               pan_w <= pan_w - SRCH_STEP;
+            end
+        end
+
         pan_pwm <= (cnt < pan_w);
+        at_lim  <= (pan_w == PAN_MIN) || (pan_w == PAN_MAX);
     end
 endmodule

@@ -20,7 +20,10 @@ module turret_ctrl #(
     output logic       push_pwm,
     output logic       push_on,    // 1 while the pusher should be forward (stepper trigger)
     output logic       fly_on,
-    output logic [2:0] status
+    output logic [2:0] status,
+    output logic       tilt_lim,   // tilt is stuck at TILT_MIN or TILT_MAX
+    input  logic       search,     // target lost: drift between search heights
+    input  logic       sweep_turn  // pan sweep reversed: go to the next height
 );
     localparam int PERIOD   = 2_000_000;    // 20 ms servo frame
     localparam int TILT_MIN = 110_000;      // 1100 us
@@ -48,6 +51,18 @@ module turret_ctrl #(
     logic        last_v   = 1'b0;
     logic        moving   = 1'b0;
     logic [7:0]  lock_cnt = '0;
+
+    // SEARCH heights, visited in turn at each end of the pan sweep:
+    // middle -> up -> middle -> down (1500 / 1350 / 1500 / 1650 us)
+    localparam int SRCH_TILT = 100;         // 1 us per 20 ms: a gentle drift
+    logic [1:0]  srow = '0;
+    logic [17:0] s_goal;
+    always_comb
+        case (srow)
+            2'd1:    s_goal = 18'd135_000;
+            2'd3:    s_goal = 18'd165_000;
+            default: s_goal = 18'd150_000;
+        endcase
 
     logic signed [11:0] err, dy;
     logic        [11:0] aerr, ady;
@@ -121,7 +136,17 @@ module turret_ctrl #(
             pushing <= 1'b0;
         end
 
+        if (search) begin
+            if (sweep_turn) srow <= srow + 1'b1;
+            if (cnt == PERIOD - 1) begin                 // every 20 ms
+                if      (tilt_w + SRCH_TILT < s_goal) tilt_w <= tilt_w + SRCH_TILT;
+                else if (tilt_w > s_goal + SRCH_TILT) tilt_w <= tilt_w - SRCH_TILT;
+                else                                  tilt_w <= s_goal;
+            end
+        end
+
         tilt_pwm <= (cnt < tilt_w);
+        tilt_lim <= (tilt_w == TILT_MIN) || (tilt_w == TILT_MAX);
         push_pwm <= (cnt < (pushing ? FIRE : REST));
         fly_on   <= (state == S_SPIN || state == S_FIRE)
                     && (pc < (PWM_PER / 100) * FLY_DUTY);
