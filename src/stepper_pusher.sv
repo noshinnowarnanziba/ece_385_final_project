@@ -23,7 +23,7 @@
 //------------------------------------------------------------------------------
 module stepper_pusher #(
     parameter int T_START = 250_000,    // 2.5 ms per step at the start (known good)
-    parameter int T_MIN   = 150_000,    // 1.5 ms per step top speed (~20 rpm)
+    parameter int T_MIN   = 250_000,    // 2.5 ms per step: proven reliable under load (1.5 ms stalled with a dart)
     parameter int T_DEC   = 2_000,      // speed-up per step (top speed after 50 steps)
     parameter int T_SLOW  = 50_000_000, // 0.5 s per step: diagnostic
     parameter bit REV     = 1'b1         // 1 = turn the other way (set after board test)

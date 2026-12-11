@@ -145,15 +145,20 @@ module cam_test_top #(
     //--------------------------------------------------------------------------
     logic [15:0] sw_s1, sw_s;
     logic [2:0] btn1_s, btn2_s, btn3_s;
-    logic       tilt_flip;               // BTN2 toggles, LED9 shows it
+    logic btn1_db, btn2_db, btn3_db;
+    debounce db1 (.clk(Clk), .in(btn1), .out(btn1_db));
+    debounce db2 (.clk(Clk), .in(btn2), .out(btn2_db));
+    debounce db3 (.clk(Clk), .in(btn3), .out(btn3_db));
+    logic       tilt_flip;              // BTN2 toggles, LED9 shows it
     logic       pan_flip;                // BTN3 toggles, LED10 shows it
     logic       restart;
     always_ff @(posedge Clk) begin
         sw_s1  <= sw;
         sw_s   <= sw_s1;
-        btn1_s <= {btn1_s[1:0], btn1};
-        btn2_s <= {btn2_s[1:0], btn2};
-        btn3_s <= {btn3_s[1:0], btn3};
+        // debounced: a raw press bounces and counted as several presses
+        btn1_s <= {btn1_s[1:0], btn1_db};
+        btn2_s <= {btn2_s[1:0], btn2_db};
+        btn3_s <= {btn3_s[1:0], btn3_db};
         if (rst_100)                       tilt_flip <= 1'b0;
         else if (btn2_s[1] & ~btn2_s[2])   tilt_flip <= ~tilt_flip;   // BTN2 press
         if (rst_100)                       pan_flip  <= 1'b0;
@@ -318,8 +323,10 @@ module cam_test_top #(
     );
 
     assign servo_tilt = !PANTILT_EN ? 1'b0 : test_mode ? t_tilt : c_tilt;
-    assign servo_pan  = !PANTILT_EN ? 1'b0 : test_mode ? t_pan  : c_pan;
-    assign servo_push = test_mode ? t_push : c_push;   // old servo pusher (SERVO1), unused now
+    // pan now on SERVO1 (L17): registered so the pin only ever sees a clean PWM
+    always_ff @(posedge Clk)
+        servo_pan <= !PANTILT_EN ? 1'b0 : test_mode ? t_pan : c_pan;
+    assign servo_push = 1'b0;   // SERVO3 (M14): suspected bad header, no signal at all
 
     //--------------------------------------------------------------------------
     // STEPPER PUSHER (28BYJ-48 on JB9/JB10)

@@ -60,9 +60,9 @@ set_property -dict {PACKAGE_PIN A8 IOSTANDARD LVCMOS25} [get_ports {sw[15]}]   ;
 
 ## ---------------- Turret on the Urbana servo header, SIG row (pins from course Lab 6 XDC: servo0..2) ----------------
 set_property -dict {PACKAGE_PIN L18 IOSTANDARD LVCMOS33} [get_ports servo_tilt]   ;# S0: tilt servo (DS3218)
-set_property -dict {PACKAGE_PIN L17 IOSTANDARD LVCMOS33} [get_ports servo_push]   ;# S1: pusher servo (MG90S)
+set_property -dict {PACKAGE_PIN M14 IOSTANDARD LVCMOS33} [get_ports servo_push]   ;# S3: unused (was pusher servo; SERVO3 suspected bad)
 set_property -dict {PACKAGE_PIN N14 IOSTANDARD LVCMOS33} [get_ports fly_gate]     ;# S2: flywheel MOSFET gates
-set_property -dict {PACKAGE_PIN M14 IOSTANDARD LVCMOS33} [get_ports servo_pan]    ;# S3: pan servo
+set_property -dict {PACKAGE_PIN L17 IOSTANDARD LVCMOS33} [get_ports servo_pan]    ;# S1: pan servo (moved from SERVO3)
 
 ## ---------------- LEDs ----------------
 set_property -dict {PACKAGE_PIN C13 IOSTANDARD LVCMOS33} [get_ports {led[0]}]

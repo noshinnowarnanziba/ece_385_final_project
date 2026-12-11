@@ -45,6 +45,7 @@ The bitstream is written to `build/cam_test_top.bit`. You can also program the p
 | `stepper_pusher` | 28BYJ-48 stepper driver (2-wire, speed ramp) |
 | `turret_test` | Manual test patterns for each motor |
 | `video_timing`, `clk_gen`, `hex_driver`, `status_display` | Video timing, clocks, displays |
+| `debounce` | Push-button debouncing (one press = one action) |
 
 ## Wiring
 | Part | Board connection |
@@ -56,9 +57,10 @@ The bitstream is written to `build/cam_test_top.bit`. You can also program the p
 | Stepper (ULN2003 board) | JB9 → IN1 (and through a 74HC04 inverter → IN3); JB10 → IN2 (and through an inverter → IN4). Run the 74HC04 at 3.3 V. |
 | Tilt servo | SERVO0 |
 | Flywheel MOSFET gate | SERVO2 |
-| Pan servo | SERVO3 |
+| Pan servo | SERVO1 (SERVO3 is not used) |
 
 Run the servos and flywheels from external supplies, and tie all grounds together.
+Give the flywheel motors their own thick wires straight to the supply terminals (not through the breadboard ground rail): their start-up current otherwise disturbs the 74HC04 and stepper and the pusher stalls.
 
 ## Controls
 **Buttons:**
