@@ -16,9 +16,9 @@
 //------------------------------------------------------------------------------
 module ov7670_regs (
     input  logic [7:0]  addr,
-    input  logic        test_bars,   // 1 = camera sends its own 8 color bars
-    input  logic        mirror,      // 1 = flip left/right
-    input  logic        vflip,       // 1 = flip upside down
+    input  logic test_bars, // 1 = camera sends its own 8 color bars
+    input  logic mirror, // 1 = flip left/right
+    input  logic vflip, // 1 = flip upside down
     // optional image-quality groups (1 = write the group; 0 = that entry is
     // replaced by a harmless COM8 write, so all-0 == the original table)
     //   [0] gamma curve       [1] auto-exposure tuning   [2] white-balance tuning
@@ -28,12 +28,12 @@ module ov7670_regs (
 );
     logic [7:0]  mvfp, scaling_ypsc;
     logic [15:0] entry;
-    assign mvfp         = {2'b00, mirror, vflip, 4'h7};   // low bits 0x07 per Linux driver
-    assign scaling_ypsc = test_bars ? 8'hB5 : 8'h35;      // bit 7 of 0x71 = color bar test pattern
+    assign mvfp = {2'b00, mirror, vflip, 4'h7}; // low bits 0x07 per Linux driver
+    assign scaling_ypsc = test_bars ? 8'hB5 : 8'h35; // bit 7 of 0x71 = color bar test pattern
 
     always_comb begin
         dout = entry;
-        if      (addr == 8'd31 && tune[4])                    dout = 16'h14_28; // COM9: AGC ceiling 8x
+        if (addr == 8'd31 && tune[4]) dout = 16'h14_28; // COM9: AGC ceiling 8x
         else if (addr >= 8'd62  && addr <= 8'd77  && !tune[0]) dout = 16'h13_E7;
         else if (addr >= 8'd78  && addr <= 8'd95  && !tune[1]) dout = 16'h13_E7;
         else if (addr >= 8'd96  && addr <= 8'd114 && !tune[2]) dout = 16'h13_E7;
@@ -43,44 +43,44 @@ module ov7670_regs (
     always_comb begin
         case (addr)
             // ---- reset ----
-            8'd0:  entry = 16'h12_80;   // COM7: soft reset all registers
-            8'd1:  entry = 16'hFF_F0;   // wait 10 ms
+            8'd0:  entry = 16'h12_80; // COM7: soft reset all registers
+            8'd1:  entry = 16'hFF_F0; // wait 10 ms
             // ---- format and clock ----
-            8'd2:  entry = 16'h12_04;   // COM7: VGA, RGB output
-            8'd3:  entry = 16'h11_80;   // CLKRC: internal clock = XCLK (power-on value)
-            8'd4:  entry = 16'h6B_0A;   // DBLV: PLL bypass (power-on value)
-            8'd5:  entry = 16'h0C_00;   // COM3: no scaling / DCW
-            8'd6:  entry = 16'h3E_00;   // COM14: normal PCLK
-            8'd7:  entry = 16'h04_00;   // COM1: no CCIR656
-            8'd8:  entry = 16'h40_D0;   // COM15: RGB565, full 00-FF range
-            8'd9:  entry = 16'h8C_00;   // RGB444: off
-            8'd10: entry = 16'h3A_04;   // TSLB: output byte order
-            8'd11: entry = 16'h3D_C0;   // COM13: gamma on, UV saturation auto
-            8'd12: entry = 16'h15_00;   // COM10: VSYNC active high, PCLK always on
+            8'd2:  entry = 16'h12_04; // COM7: VGA, RGB output
+            8'd3:  entry = 16'h11_80; // CLKRC: internal clock = XCLK (power-on value)
+            8'd4:  entry = 16'h6B_0A; // DBLV: PLL bypass (power-on value)
+            8'd5:  entry = 16'h0C_00; // COM3: no scaling / DCW
+            8'd6:  entry = 16'h3E_00; // COM14: normal PCLK
+            8'd7:  entry = 16'h04_00; // COM1: no CCIR656
+            8'd8:  entry = 16'h40_D0; // COM15: RGB565, full 00-FF range
+            8'd9:  entry = 16'h8C_00; // RGB444: off
+            8'd10: entry = 16'h3A_04; // TSLB: output byte order
+            8'd11: entry = 16'h3D_C0; // COM13: gamma on, UV saturation auto
+            8'd12: entry = 16'h15_00; // COM10: VSYNC active high, PCLK always on
             // ---- window for 640x480 ----
-            8'd13: entry = 16'h17_13;   // HSTART
-            8'd14: entry = 16'h18_01;   // HSTOP
-            8'd15: entry = 16'h32_B6;   // HREF
-            8'd16: entry = 16'h19_02;   // VSTART
-            8'd17: entry = 16'h1A_7A;   // VSTOP
-            8'd18: entry = 16'h03_0A;   // VREF
+            8'd13: entry = 16'h17_13; // HSTART
+            8'd14: entry = 16'h18_01; // HSTOP
+            8'd15: entry = 16'h32_B6; // HREF
+            8'd16: entry = 16'h19_02; // VSTART
+            8'd17: entry = 16'h1A_7A; // VSTOP
+            8'd18: entry = 16'h03_0A; // VREF
             // ---- scaling registers (also hold the test pattern bit) ----
-            8'd19: entry = 16'h70_3A;   // SCALING_XSC
+            8'd19: entry = 16'h70_3A; // SCALING_XSC
             8'd20: entry = {8'h71, scaling_ypsc}; // SCALING_YSC (+ color bars)
-            8'd21: entry = 16'h72_11;   // SCALING_DCWCTR
-            8'd22: entry = 16'h73_F0;   // SCALING_PCLK_DIV
-            8'd23: entry = 16'hA2_02;   // SCALING_PCLK_DELAY
+            8'd21: entry = 16'h72_11; // SCALING_DCWCTR
+            8'd22: entry = 16'h73_F0; // SCALING_PCLK_DIV
+            8'd23: entry = 16'hA2_02; // SCALING_PCLK_DELAY
             // ---- color matrix for RGB ----
-            8'd24: entry = 16'h4F_B3;   // MTX1
-            8'd25: entry = 16'h50_B3;   // MTX2
-            8'd26: entry = 16'h51_00;   // MTX3
-            8'd27: entry = 16'h52_3D;   // MTX4
-            8'd28: entry = 16'h53_A7;   // MTX5
-            8'd29: entry = 16'h54_E4;   // MTX6
-            8'd30: entry = 16'h58_9E;   // MTXS
+            8'd24: entry = 16'h4F_B3; // MTX1
+            8'd25: entry = 16'h50_B3; // MTX2
+            8'd26: entry = 16'h51_00; // MTX3
+            8'd27: entry = 16'h52_3D; // MTX4
+            8'd28: entry = 16'h53_A7; // MTX5
+            8'd29: entry = 16'h54_E4; // MTX6
+            8'd30: entry = 16'h58_9E; // MTXS
             // ---- exposure / gain / white balance ----
-            8'd31: entry = 16'h14_18;   // COM9: AGC ceiling 4x
-            8'd32: entry = 16'h13_E7;   // COM8: fast AEC, AGC, AWB, AEC on
+            8'd31: entry = 16'h14_18; // COM9: AGC ceiling 4x
+            8'd32: entry = 16'h13_E7; // COM8: fast AEC, AGC, AWB, AEC on
             // ---- "magic" reserved values from the Linux driver ----
             8'd33: entry = 16'h0E_61;
             8'd34: entry = 16'h0F_4B;
@@ -94,10 +94,10 @@ module ov7670_regs (
             8'd42: entry = 16'h37_1D;
             8'd43: entry = 16'h38_71;
             8'd44: entry = 16'h39_2A;
-            8'd45: entry = 16'h3C_78;   // COM12
+            8'd45: entry = 16'h3C_78; // COM12
             8'd46: entry = 16'h4D_40;
             8'd47: entry = 16'h4E_20;
-            8'd48: entry = 16'h69_00;   // GFIX
+            8'd48: entry = 16'h69_00; // GFIX
             8'd49: entry = 16'h74_10;
             8'd50: entry = 16'h8D_4F;
             8'd51: entry = 16'h8E_00;
@@ -106,7 +106,7 @@ module ov7670_regs (
             8'd54: entry = 16'h91_00;
             8'd55: entry = 16'h96_00;
             8'd56: entry = 16'h9A_00;
-            8'd57: entry = 16'hB0_84;   // fixes washed-out / wrong colors on many modules
+            8'd57: entry = 16'hB0_84; // fixes washed-out / wrong colors on many modules
             8'd58: entry = 16'hB1_0C;
             8'd59: entry = 16'hB2_0E;
             8'd60: entry = 16'hB3_82;

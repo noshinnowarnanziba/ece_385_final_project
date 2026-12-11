@@ -10,7 +10,7 @@ module tb_tracker_lock;
         .box_x0(bx0), .box_x1(bx1), .box_y0(by0), .box_y1(by1), .cx(cx), .cy(cy),
         .count(cnt), .result_toggle(rt));
 
-    int bxp, byp; bit b_on;          // moving blob B
+    int bxp, byp; bit b_on; // moving blob B
     int f;
     int errors = 0;
 
@@ -39,9 +39,9 @@ module tb_tracker_lock;
         b_on = 0; bxp = 250; byp = 150;
         repeat (10) @(posedge clk); reset = 0;
         for (f = 0; f < 30; f++) begin
-            if (f == 4) b_on = 1;                        // B appears
-            if (f > 4 && f <= 14) bxp = bxp - 8;         // B moves left 8 px/frame
-            if (f == 22) b_on = 0;                       // B disappears (frames 15-21 still)
+            if (f == 4) b_on = 1; // B appears
+            if (f > 4 && f <= 14) bxp = bxp - 8; // B moves left 8 px/frame
+            if (f == 22) b_on = 0; // B disappears (frames 15-21 still)
             do_frame();
         end
         @(posedge clk) frame_start <= 1; @(posedge clk) frame_start <= 0;

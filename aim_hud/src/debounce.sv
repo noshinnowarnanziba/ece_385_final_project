@@ -11,8 +11,8 @@ module debounce #(
     always_ff @(posedge clk) begin
         in_meta <= in;
         in_sync <= in_meta;
-        if (in_sync == out)              hold_count <= '0;
+        if (in_sync == out) hold_count <= '0;
         else if (hold_count == STABLE - 1) begin out <= in_sync; hold_count <= '0; end
-        else                        hold_count <= hold_count + 1'b1;
+        else hold_count <= hold_count + 1'b1;
     end
 endmodule

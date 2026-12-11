@@ -1,20 +1,20 @@
 `timescale 1ns / 1ps
 module ov7670_regs (
     input  logic [7:0]  addr,
-    input  logic        test_bars,
-    input  logic        mirror,
-    input  logic        vflip,
+    input  logic test_bars,
+    input  logic mirror,
+    input  logic vflip,
     input  logic [4:0]  tune,
     output logic [15:0] dout
 );
     logic [7:0]  mvfp, ypsc_value;
     logic [15:0] table_entry;
-    assign mvfp         = {2'b00, mirror, vflip, 4'h7};
+    assign mvfp = {2'b00, mirror, vflip, 4'h7};
     assign ypsc_value = test_bars ? 8'hB5 : 8'h35;
 
     always_comb begin
         dout = table_entry;
-        if      (addr == 8'd31 && tune[4])                    dout = 16'h14_28;
+        if (addr == 8'd31 && tune[4]) dout = 16'h14_28;
         else if (addr >= 8'd62  && addr <= 8'd77  && !tune[0]) dout = 16'h13_E7;
         else if (addr >= 8'd78  && addr <= 8'd95  && !tune[1]) dout = 16'h13_E7;
         else if (addr >= 8'd96  && addr <= 8'd114 && !tune[2]) dout = 16'h13_E7;

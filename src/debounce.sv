@@ -10,7 +10,7 @@ module debounce #(
     parameter int STABLE = 2_000_000
 )(
     input  logic clk,
-    input  logic in,        // raw button
+    input  logic in, // raw button
     output logic out = 1'b0 // clean level
 );
     logic s1 = 1'b0, s2 = 1'b0;
@@ -18,8 +18,8 @@ module debounce #(
     always_ff @(posedge clk) begin
         s1 <= in;
         s2 <= s1;
-        if (s2 == out)              cnt <= '0;           // no change pending
+        if (s2 == out) cnt <= '0; // no change pending
         else if (cnt == STABLE - 1) begin out <= s2; cnt <= '0; end
-        else                        cnt <= cnt + 1'b1;
+        else cnt <= cnt + 1'b1;
     end
 endmodule

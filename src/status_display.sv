@@ -1,10 +1,10 @@
 `timescale 1ns / 1ps
 module status_display #(
-    parameter bit SEG_LOW  = 1'b1, // segments light on 0
+    parameter bit SEG_LOW = 1'b1, // segments light on 0
     parameter bit GRID_LOW = 1'b1, // digit enable on 0
-    parameter bit REV      = 1'b0  // set 1 if letters show reversed
+    parameter bit REV = 1'b0  // set 1 if letters show reversed
 )(
-    input  logic       clk,
+    input  logic clk,
     input  logic [2:0] status,
     output logic [7:0] hex_segA,
     output logic [3:0] hex_gridA,
@@ -30,25 +30,25 @@ module status_display #(
 
     always_comb begin
         case (status)
-            3'd0:    msg = "SEArCH  ";
-            3'd1:    msg = "dEtEct  ";
-            3'd2:    msg = "trAcIng ";
-            3'd3:    msg = "LOCKEd  ";
-            3'd4:    msg = "FIrE    ";
-            3'd5:    msg = "rELOAd  ";
+            3'd0: msg = "SEArCH  ";
+            3'd1: msg = "dEtEct  ";
+            3'd2: msg = "trAcIng ";
+            3'd3: msg = "LOCKEd  ";
+            3'd4: msg = "FIrE    ";
+            3'd5: msg = "rELOAd  ";
             default: msg = "        ";
         endcase
     end
 
     assign idx = div[18:17];
-    assign p   = REV ? 2'd3 - idx : idx;
-    assign ca  = msg[63 - 8 * p       -: 8];
-    assign cb  = msg[63 - 8 * (p + 4) -: 8];
+    assign p = REV ? 2'd3 - idx : idx;
+    assign ca = msg[63 - 8 * p -: 8];
+    assign cb = msg[63 - 8 * (p + 4) -: 8];
 
     always_ff @(posedge clk) begin
-        div       <= div + 1;
-        hex_segA  <= SEG_LOW  ? ~{1'b0, seg(ca)} : {1'b0, seg(ca)};
-        hex_segB  <= SEG_LOW  ? ~{1'b0, seg(cb)} : {1'b0, seg(cb)};
+        div <= div + 1;
+        hex_segA <= SEG_LOW  ? ~{1'b0, seg(ca)} : {1'b0, seg(ca)};
+        hex_segB <= SEG_LOW  ? ~{1'b0, seg(cb)} : {1'b0, seg(cb)};
         hex_gridA <= GRID_LOW ? ~(4'b0001 << idx) : (4'b0001 << idx);
         hex_gridB <= GRID_LOW ? ~(4'b0001 << idx) : (4'b0001 << idx);
     end

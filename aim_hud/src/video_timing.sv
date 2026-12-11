@@ -1,10 +1,10 @@
 `timescale 1ns / 1ps
 module video_timing (
-    input  logic       clk,
-    input  logic       reset,
-    output logic       hs,
-    output logic       vs,
-    output logic       de,
+    input  logic clk,
+    input  logic reset,
+    output logic hs,
+    output logic vs,
+    output logic de,
     output logic [9:0] x,
     output logic [9:0] y
 );
@@ -15,9 +15,11 @@ module video_timing (
         if (reset) begin
             x <= '0;
             y <= '0;
+
         end else if (x == H_TOTAL - 1) begin
             x <= '0;
             y <= (y == V_TOTAL - 1) ? '0 : y + 1'b1;
+
         end else begin
             x <= x + 1'b1;
         end

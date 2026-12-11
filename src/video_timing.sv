@@ -8,13 +8,13 @@
 // together with the frame-buffer read so everything stays aligned.
 //------------------------------------------------------------------------------
 module video_timing (
-    input  logic       clk,      // 25 MHz pixel clock
-    input  logic       reset,
-    output logic       hs,       // active low
-    output logic       vs,       // active low
-    output logic       de,       // high inside the visible 640x480 area
-    output logic [9:0] x,        // 0..799
-    output logic [9:0] y         // 0..524
+    input  logic clk, // 25 MHz pixel clock
+    input  logic reset,
+    output logic hs, // active low
+    output logic vs, // active low
+    output logic de, // high inside the visible 640x480 area
+    output logic [9:0] x, // 0..799
+    output logic [9:0] y // 0..524
 );
     localparam int H_VISIBLE = 640, H_FRONT = 16, H_SYNC = 96, H_TOTAL = 800;
     localparam int V_VISIBLE = 480, V_FRONT = 10, V_SYNC = 2,  V_TOTAL = 525;
@@ -23,9 +23,11 @@ module video_timing (
         if (reset) begin
             x <= '0;
             y <= '0;
+
         end else if (x == H_TOTAL - 1) begin
             x <= '0;
             y <= (y == V_TOTAL - 1) ? '0 : y + 1'b1;
+
         end else begin
             x <= x + 1'b1;
         end

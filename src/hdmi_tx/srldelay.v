@@ -68,32 +68,32 @@
 `timescale 1 ps / 1ps
 
 module srldelay # (
-  parameter WIDTH = 1,       //data width
-  parameter TAPS  = 4'b1111  //delay taps
+    parameter WIDTH = 1, //data width
+    parameter TAPS = 4'b1111  //delay taps
 )(
-  input  wire                 clk,
-  input  wire [(WIDTH - 1):0] data_i,
-  output wire [(WIDTH - 1):0] data_o
+    input  wire clk,
+    input  wire [(WIDTH - 1):0] data_i,
+    output wire [(WIDTH - 1):0] data_o
 );
 
-  wire [3:0] dlytaps = TAPS;
+    wire [3:0] dlytaps = TAPS;
 
-  genvar i;
-  generate
-    for (i=0; i < WIDTH; i = i + 1) begin : srl
-      SRL16E # (
-        .INIT(16'h0)
-      ) srl16_i  (
-        .Q   (data_o[i]),
-        .A0  (dlytaps[0]),
-        .A1  (dlytaps[1]),
-        .A2  (dlytaps[2]),
-        .A3  (dlytaps[3]),
-        .CE  (1'b1),
-        .CLK (clk),
-        .D   (data_i[i])
-      );
-    end
-  endgenerate
+    genvar i;
+    generate
+        for (i=0; i < WIDTH; i = i + 1) begin : srl
+            SRL16E # (
+                .INIT(16'h0)
+            ) srl16_i  (
+                .Q (data_o[i]),
+                .A0  (dlytaps[0]),
+                .A1  (dlytaps[1]),
+                .A2  (dlytaps[2]),
+                .A3  (dlytaps[3]),
+                .CE  (1'b1),
+                .CLK (clk),
+                .D (data_i[i])
+            );
+        end
+    endgenerate
 
 endmodule

@@ -1,17 +1,17 @@
 `timescale 1ns / 1ps
 module hex_driver (
-    input   logic           clk,
-    input   logic           reset,
+    input logic clk,
+    input logic reset,
 
-    input   logic   [3:0]   in[4],
+    input logic [3:0] in[4],
 
-    output  logic   [7:0]   hex_seg,
-    output  logic   [3:0]   hex_grid
+    output  logic [7:0] hex_seg,
+    output  logic [3:0] hex_grid
 );
-    
+
     module nibble_to_hex(
-        input   logic   [3:0]   nibble,
-        output  logic   [7:0]   hex
+        input logic [3:0] nibble,
+        output  logic [7:0] hex
     );
         always_comb begin
         case(nibble)
@@ -52,6 +52,7 @@ module hex_driver (
     always_ff @( posedge clk ) begin
         if (reset) begin
             counter <= '0;
+
         end else begin
             counter <= counter + 1;
         end
@@ -61,6 +62,7 @@ module hex_driver (
         if (reset) begin
             hex_grid = '1;
             hex_seg = '1;
+
         end else begin
             case (counter [16:15])
             2'b00: begin

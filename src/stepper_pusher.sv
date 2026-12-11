@@ -22,41 +22,43 @@
 // the motor holds its position; it gets warm, that is normal.
 //------------------------------------------------------------------------------
 module stepper_pusher #(
-    parameter int T_START = 250_000,    // 2.5 ms per step at the start (known good)
-    parameter int T_MIN   = 250_000,    // 2.5 ms per step: proven reliable under load (1.5 ms stalled with a dart)
-    parameter int T_DEC   = 2_000,      // speed-up per step (top speed after 50 steps)
-    parameter int T_SLOW  = 50_000_000, // 0.5 s per step: diagnostic
-    parameter bit REV     = 1'b1         // 1 = turn the other way (set after board test)
+    parameter int T_START = 250_000, // 2.5 ms per step at the start (known good)
+    parameter int T_MIN = 250_000, // 2.5 ms per step: proven reliable under load (1.5 ms stalled with a dart)
+    parameter int T_DEC = 2_000, // speed-up per step (top speed after 50 steps)
+    parameter int T_SLOW = 50_000_000, // 0.5 s per step: diagnostic
+    parameter bit REV = 1'b1 // 1 = turn the other way (set after board test)
 )(
-    input  logic        clk,            // 100 MHz
-    input  logic        go,
-    input  logic        spin,
-    input  logic        spin_rev,
-    input  logic        slow,
+    input  logic clk, // 100 MHz
+    input  logic go,
+    input  logic spin,
+    input  logic spin_rev,
+    input  logic slow,
     input  logic [11:0] n_steps,
-    output logic        a,
-    output logic        b,
-    output logic        busy,
-    output logic        fwd
+    output logic a,
+    output logic b,
+    output logic busy,
+    output logic fwd
 );
     typedef enum logic [0:0] {P_IDLE, P_FWD} pst_t;
-    pst_t        st = P_IDLE;
-    logic [25:0] tmr  = '0;
-    logic [17:0] per  = T_START;        // current step period
+    pst_t st = P_IDLE;
+    logic [25:0] tmr = '0;
+    logic [17:0] per = T_START; // current step period
     logic [11:0] left = '0;
-    logic [1:0]  ph   = '0;
-    logic        moving, tick;
+    logic [1:0]  ph = '0;
+    logic moving, tick;
 
     assign moving = (st == P_FWD) || spin;
-    assign tick   = moving && (tmr >= (slow ? T_SLOW : per) - 1);
+    assign tick = moving && (tmr >= (slow ? T_SLOW : per) - 1);
 
     always_ff @(posedge clk) begin
         if (!moving) begin
             tmr <= '0;
-            per <= T_START;                      // next move starts gently again
+            per <= T_START; // next move starts gently again
+
         end else if (tick) begin
             tmr <= '0;
             per <= (per > T_MIN + T_DEC) ? per - T_DEC : T_MIN;
+
         end else begin
             tmr <= tmr + 1;
         end
@@ -64,10 +66,11 @@ module stepper_pusher #(
         case (st)
             P_IDLE: begin
                 if (go && n_steps != 0) begin
-                    st   <= P_FWD;
+                    st <= P_FWD;
                     left <= n_steps;
-                    tmr  <= '0;
-                    per  <= T_START;
+                    tmr <= '0;
+                    per <= T_START;
+
                 end else if (spin && tick) begin
                     ph <= (spin_rev ^ REV) ? ph - 1 : ph + 1;
                 end
@@ -81,8 +84,8 @@ module stepper_pusher #(
         endcase
     end
 
-    assign a    = (ph == 2'd0) || (ph == 2'd3);
-    assign b    = (ph == 2'd0) || (ph == 2'd1);
+    assign a = (ph == 2'd0) || (ph == 2'd3);
+    assign b = (ph == 2'd0) || (ph == 2'd1);
     assign busy = (st != P_IDLE);
-    assign fwd  = (st == P_FWD);
+    assign fwd = (st == P_FWD);
 endmodule

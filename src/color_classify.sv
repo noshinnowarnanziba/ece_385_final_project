@@ -19,18 +19,18 @@
 module color_classify (
     input  logic [15:0] rgb565,
     input  logic [1:0]  target_sel,
-    input  logic        loose,
-    output logic        hit
+    input  logic loose,
+    output logic hit
 );
     localparam logic [10:0] DARK_STRICT = 11'd40;
-    localparam logic [10:0] DARK_LOOSE  = 11'd70;
-    localparam logic [10:0] MIN_BRIGHT  = 11'd60;   // ignore dim pixels for colors
+    localparam logic [10:0] DARK_LOOSE = 11'd70;
+    localparam logic [10:0] MIN_BRIGHT = 11'd60; // ignore dim pixels for colors
 
     logic [10:0] r, g, b, dark_max;
 
-    assign r = {3'b0, rgb565[15:11], rgb565[15:13]};   // 5 -> 8 bits
-    assign g = {3'b0, rgb565[10:5],  rgb565[10:9]};    // 6 -> 8 bits
-    assign b = {3'b0, rgb565[4:0],   rgb565[4:2]};     // 5 -> 8 bits
+    assign r = {3'b0, rgb565[15:11], rgb565[15:13]}; // 5 -> 8 bits
+    assign g = {3'b0, rgb565[10:5],  rgb565[10:9]}; // 6 -> 8 bits
+    assign b = {3'b0, rgb565[4:0], rgb565[4:2]}; // 5 -> 8 bits
 
     assign dark_max = loose ? DARK_LOOSE : DARK_STRICT;
 
@@ -47,9 +47,9 @@ module color_classify (
 
     always_comb begin
         case (target_sel)
-            2'b00:   hit = dom_red(r, g, loose) && dom_red(r, b, loose) && (r > MIN_BRIGHT);
-            2'b01:   hit = dom(g, r, loose) && dom(g, b, loose) && (g > MIN_BRIGHT);
-            2'b10:   hit = dom(b, r, loose) && dom(b, g, loose) && (b > MIN_BRIGHT);
+            2'b00: hit = dom_red(r, g, loose) && dom_red(r, b, loose) && (r > MIN_BRIGHT);
+            2'b01: hit = dom(g, r, loose) && dom(g, b, loose) && (g > MIN_BRIGHT);
+            2'b10: hit = dom(b, r, loose) && dom(b, g, loose) && (b > MIN_BRIGHT);
             default: hit = (r < dark_max) && (g < dark_max) && (b < dark_max);
         endcase
     end
