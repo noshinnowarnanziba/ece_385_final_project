@@ -30,6 +30,7 @@ The four extra features can be switched off at build time with the top-level par
 | `constraints/` | Pin and clock constraints for the Urbana board |
 | `sim/` | Testbenches: tracker lock-on (`tb_tracker_lock`), stepper (`tb_stepper`) |
 | `bitstream/` | Prebuilt bitstreams; see `bitstream/HOW_TO_USE.md` |
+| `aim_hud/` | Complete source and bitstream of the aim_hud build (HUD + aim offset, single target) |
 | `build.tcl` | Batch build script |
 | `build_variant.tcl`, `run_variants.sh` | Build the feature variants |
 
