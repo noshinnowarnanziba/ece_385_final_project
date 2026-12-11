@@ -1,17 +1,7 @@
 `timescale 1ns / 1ps
-//------------------------------------------------------------------------------
-// clk_gen.sv  -  ECE 385 Final Project (Vision Tracking Turret)
-//
-// Makes the two video clocks from the 100 MHz board oscillator with one MMCM:
-//   clk_25  : 25 MHz  -> HDMI pixel clock (camera XCLK = clk_25 / 2, made in top)
-//   clk_125 : 125 MHz -> HDMI 10:1 serializer (5x pixel clock, DDR)
-//
-// VCO = 100 MHz * 10 = 1000 MHz (legal range on Spartan-7 -1 is 600-1200 MHz)
-// Uses the MMCM primitive directly so no Clocking Wizard IP is needed.
-//------------------------------------------------------------------------------
 module clk_gen (
     input  logic clk_100,
-    input  logic reset,      // active high
+    input  logic reset,
     output logic clk_25,
     output logic clk_125,
     output logic locked
@@ -20,11 +10,11 @@ module clk_gen (
 
     MMCME2_BASE #(
         .BANDWIDTH        ("OPTIMIZED"),
-        .CLKIN1_PERIOD    (10.0),     // 100 MHz in
+        .CLKIN1_PERIOD    (10.0),
         .DIVCLK_DIVIDE    (1),
-        .CLKFBOUT_MULT_F  (10.0),     // VCO = 1000 MHz
-        .CLKOUT0_DIVIDE_F (40.0),     // 25 MHz
-        .CLKOUT1_DIVIDE   (8)         // 125 MHz
+        .CLKFBOUT_MULT_F  (10.0),
+        .CLKOUT0_DIVIDE_F (40.0),
+        .CLKOUT1_DIVIDE   (8)
     ) mmcm_i (
         .CLKIN1   (clk_100),
         .CLKFBIN  (clkfb_buf),
